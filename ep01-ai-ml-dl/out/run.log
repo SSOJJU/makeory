@@ -1,0 +1,29 @@
+A. rules
+   v1_holes {'test_acc': 0.2516, 'train_acc': 0.2567333333333333, 'rules': 3}
+   v2_hole_position {'test_acc': 0.3912, 'train_acc': 0.39931666666666665, 'rules': 5}
+   v3_aspect {'test_acc': 0.456, 'train_acc': 0.46218333333333333, 'rules': 6}
+   v4_strokes {'test_acc': 0.5718, 'train_acc': 0.5704166666666667, 'rules': 10, 'test_acc_shift2': 0.5715}
+   time_s_test 1.5243418533354998
+B1. pixels + logistic regression
+  C=1.0 val_acc=0.9284
+  C=0.1 val_acc=0.9290
+  C=0.01 val_acc=0.9199
+  C=0.001 val_acc=0.9026
+   {'test_acc': 0.9259, 'train_s': 16.486065732315183, 'C': 0.1, 'val_acc': {'1.0': 0.9284, '0.1': 0.929, '0.01': 0.9199, '0.001': 0.9026}, 'test_acc_shift2': 0.669, 'params': 7850, 'features': '784 raw pixels'}
+B2. HOG + linear SVM
+  C=1.0 val_acc=0.9762
+  C=0.1 val_acc=0.9727
+  C=0.01 val_acc=0.9642
+   {'test_acc': 0.9729, 'train_s': 15.83652520738542, 'feature_s': 16.294769007712603, 'C': 1.0, 'val_acc': {'1.0': 0.9762, '0.1': 0.9727, '0.01': 0.9642}, 'test_acc_shift2': 0.9464, 'params': 3250, 'features': 'HOG 324 dims'}
+C. small CNN
+  CNN seed0 epoch1 loss=0.1896 acc=0.9824
+  CNN seed0 epoch2 loss=0.0504 acc=0.9852
+  CNN seed0 epoch3 loss=0.0358 acc=0.9883
+  CNN seed1 epoch1 loss=0.1915 acc=0.9836
+  CNN seed1 epoch2 loss=0.0529 acc=0.9837
+  CNN seed1 epoch3 loss=0.0371 acc=0.9853
+  CNN seed2 epoch1 loss=0.1845 acc=0.9827
+  CNN seed2 epoch2 loss=0.0518 acc=0.9868
+  CNN seed2 epoch3 loss=0.0366 acc=0.9892
+   CNN mean 0.9876000086466471 std 0.002042058056592004
+saved /home/ubuntu/utube/makeory/episodes/ep01/experiments/out/results.json
