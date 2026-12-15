@@ -29,12 +29,18 @@
 - NumPy 직접 구현(미니배치 경사하강법, 학습률 0.5, 배치 128, 5에폭, 규제 없음): 시험 정확도 92.2%, 학습 1.8초. 시작 손실 2.3026 (= -log 0.1)
 - scikit-learn 모델에 시험용 첫 장('7')을 넣으면: 점수 $z_7$ = 11.43, 확률 99.6%, 손실 0.0038
 
+## 규칙의 기준값을 손으로 바꾸면 (`threshold_sweep.py`)
+
+규칙 v4에서 '구멍이 위쪽 몇 % 안에 있으면 9' 기준만 바꿔 가며 학습용 6만 장 정확도를 쟀어요 (시험용은 보지 않음).
+0.30: 56.0% / 0.34: 56.8% / 0.38: 57.1% / 0.42: 57.0% / 0.46: 56.5% / 0.50: 53.6% / 0.54: 50.1%
+
 ## 실행
 
 ```bash
 pip install -r ../requirements.txt
 python3 three_ways.py      # 약 10분 (4코어 CPU). MNIST는 처음 실행 때 data/에 내려받음
 python3 logreg_math.py     # 약 1분
+python3 threshold_sweep.py # 약 1분
 python3 make_figures.py    # out/fig_*.png
 ```
 
