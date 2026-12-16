@@ -8,6 +8,7 @@
 | 회차 | 주제 | 폴더 |
 |---|---|---|
 | EP.01 | AI, 머신러닝, 딥러닝은 무엇이 다를까? | [`ep01-ai-ml-dl`](ep01-ai-ml-dl) |
+| EP.02 | 컴퓨터는 이미지를 어떻게 이해할까? | [`ep02-how-computers-see`](ep02-how-computers-see) |
 
 ## 시작하기
 
@@ -18,10 +19,10 @@ pip install -r requirements.txt
 cd ep01-ai-ml-dl && python3 three_ways.py
 ```
 
-GPU 없이 CPU만으로 돌아가게 만들었어요(EP.01 기준).
+GPU 없이 CPU만으로 돌아가게 만들었어요. EP.02 전체 실험은 4코어 CPU로 2시간 넘게 걸려요 (`--quick`은 몇 분).
 
 ---
 
-**English** — Companion code for the Korean YouTube channel *Makeory*. Each episode folder contains runnable experiments and the exact results shown in the video. EP.01 compares hand-written rules, classic machine learning (logistic regression, HOG + linear SVM) and a small CNN on MNIST.
+**English** — Companion code for the Korean YouTube channel *Makeory*. Each episode folder contains runnable experiments and the exact results shown in the video. EP.01 compares hand-written rules, classic machine learning (logistic regression, HOG + linear SVM) and a small CNN on MNIST. EP.02 keeps one classifier fixed (1-nearest neighbor on CIFAR-10) and swaps only the features: raw pixels, color histograms, HOG, learned CNN features and ImageNet ResNet-18 features, plus FGSM adversarial noise vs. random noise.
 
-License: MIT (code). MNIST is downloaded at runtime via torchvision and is not redistributed here.
+License: MIT (code). MNIST, CIFAR-10 and the ResNet-18 weights are downloaded at runtime via torchvision and are not redistributed here.
