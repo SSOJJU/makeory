@@ -43,7 +43,11 @@
 pip install -r ../requirements.txt threadpoolctl
 python3 tensors.py           # 약 2분 (대부분 T3 파이썬 for문 80초). MNIST·CIFAR-10은 처음 실행 때 data/에 내려받음
 python3 tensors.py --quick   # 동작 확인용
+python3 for_vs_matmul.py     # 콜드 오픈의 전/후 코드만 (for문 3겹 vs X @ W + b), 내려받기 없이 1~2분
 ```
+
+`for_vs_matmul.py`는 tensors.py `t3()`의 for문 코드와 행렬곱 한 줄을 그대로 떼어 낸 파일이에요(데이터 대신 같은 모양의 무작위 숫자). 이 서버에서 for문 약 88초 vs 행렬곱 0.016초(약 5,600배), 두 결과 차이 2.9e-06.
+for문을 함수 밖(파일 맨 바깥)에 두면 전역 변수 찾기 때문에 같은 코드가 192초까지 느려져요.
 
 결과는 `out/results.json`. 시간은 반복 측정의 중앙값이고, 하드웨어에 따라 크게 달라요.
 실행 환경: ARM Neoverse-N1 ×4 (Oracle Cloud), GPU 없음, Python 3.12.3, NumPy 2.4.3 (scipy-openblas), PyTorch 2.11.0+cu130 (2026-12-17).
