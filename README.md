@@ -14,7 +14,7 @@
 | EP.05 | 역전파 해부 | [`ep05-backprop`](ep05-backprop) |
 | EP.06 | 초기화와 활성 함수 | [`ep06-init-activation`](ep06-init-activation) |
 | EP.07 | 옵티마이저 해부 | [`ep07-optimizers`](ep07-optimizers) |
-| EP.08 | 과적합과 정규화 | [`ep08-overfitting`](ep08-overfitting) |
+| EP.08 | 과적합과 정규화 (번외: 혈액 세포로) | [`ep08-overfitting`](ep08-overfitting) |
 
 ## 시작하기
 
