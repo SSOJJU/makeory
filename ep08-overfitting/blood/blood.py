@@ -49,7 +49,7 @@ def env():
     log("env", R["env"])
 
 
-CLASSES = ["호중구", "호산구", "호염기구", "림프구", "단핵구", "미성숙 과립구", "적혈모구", "혈소판"]
+CLASSES = ["호염기구", "호산구", "적혈모구", "미성숙 과립구", "림프구", "단핵구", "호중구", "혈소판"]   # 라벨 0~7 순서 = MedMNIST info.py (basophil, eosinophil, erythroblast, immature granulocytes, lymphocyte, monocyte, neutrophil, platelet)
 NC, D = 8, 3 * 28 * 28   # 채널 먼저 (3, 28, 28) → 2,352
 
 
