@@ -3,3 +3,6 @@ __pycache__/
 **/data/
 **/*_quick*
 **/fig.log
+**/results_dev.json
+**/results_g1_backup.json
+/ep*/run.log
