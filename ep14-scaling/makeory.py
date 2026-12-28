@@ -1,0 +1,370 @@
+"""makeory v0.5 — 시즌 1(EP.03~09)에서 하나씩 만든 부품을 모은 학습 모듈(v0.1, EP.10) + 합성곱 층 (v0.2, EP.11) + 전역 평균 풀링 (v0.3, EP.12) + 지름길 (v0.4, EP.13) + 계산량 세기 · 사진 크기 바꾸기 (EP.14). 넘파이만 씀 (파이토치 없음).
+
+    import makeory as mk
+    rng = np.random.default_rng(0)
+    net = mk.Net(mk.Reshape((1, 28, 28)), mk.Conv2d(1, 8, 5, rng, pad=2), mk.ReLU(), mk.MaxPool2d(),
+                 mk.Conv2d(8, 16, 5, rng, pad=2), mk.ReLU(), mk.MaxPool2d(), mk.Reshape((-1,)), mk.Linear(784, 10, rng))
+    opt = mk.Adam(net.params(), lr=1e-3)
+    mk.fit(net, opt, xtr, ytr, xval, yval, rng, epochs=30, aug=mk.shift, patience=5)
+    mk.accuracy(net, xte, yte)
+
+부품마다 forward(앞으로)와 backward(거꾸로)를 손으로 짰음. 자동 미분은 없음.
+v0.2에서 더한 것: Conv2d(합성곱, im2col → 행렬곱 한 번) · MaxPool2d(2×2 최댓값) · Reshape(한 줄 ↔ 사진 모양).
+v0.3에서 더한 것: GlobalAvgPool(지도마다 평균 하나) · MaxPool2d가 홀수 칸도 받음(마지막 줄 버림).
+v0.4에서 더한 것: BatchNorm2d(채널마다 배치 정규화) · Residual(지름길: 출력 = 입력 + 안쪽 층들의 출력) · Net.state/load가 Residual 안쪽까지 봄.
+v0.5에서 더한 것: macs(사진 한 장에 곱하고 더하기를 몇 번 하나 세기) · resize(사진 크기 바꾸기: 겹치는 넓이만큼 평균).
+"""
+import numpy as np
+
+
+class P:
+    """파라미터 하나: 값 v와 기울기 g를 한 쌍으로."""
+    def __init__(self, v):
+        self.v, self.g = v, np.zeros_like(v)
+
+
+class Linear:                                                    # 3편 행렬곱 · 6편 시작값
+    def __init__(self, n_in, n_out, rng, init="he", dtype=np.float32):
+        if init == "he":
+            W = rng.normal(0, np.sqrt(2 / n_in), (n_in, n_out))  # He: 표준편차 √(2/n)
+            b = np.zeros(n_out)
+        else:                                                    # "torch": 파이토치 기본값과 같은 분포 U(-1/√n, 1/√n)
+            k = 1 / np.sqrt(n_in)
+            W, b = rng.uniform(-k, k, (n_in, n_out)), rng.uniform(-k, k, n_out)
+        self.W, self.b = P(W.astype(dtype)), P(b.astype(dtype))
+
+    def forward(self, x, train):
+        self.x = x
+        return x @ self.W.v + self.b.v
+
+    def backward(self, g):                                       # 5편 역전파
+        self.W.g, self.b.g = self.x.T @ g, g.sum(0)
+        return g @ self.W.v.T
+
+    def params(self):
+        return [self.W, self.b]
+
+
+class ReLU:                                                      # 6편
+    def forward(self, x, train):
+        self.on = x > 0
+        return x * self.on
+
+    def backward(self, g):
+        return g * self.on
+
+    def params(self):
+        return []
+
+
+class BatchNorm:                                                 # 9편 배치 정규화
+    def __init__(self, n, momentum=0.1, eps=1e-5, dtype=np.float32):
+        self.gamma, self.beta = P(np.ones(n, dtype)), P(np.zeros(n, dtype))
+        self.mean, self.var = np.zeros(n, dtype), np.ones(n, dtype)   # 이동 평균 (시험 때 씀)
+        self.m, self.eps = momentum, eps
+
+    def forward(self, x, train):
+        if train:
+            mu, var = x.mean(0), x.var(0)
+            self.mean += self.m * (mu - self.mean)
+            self.var += self.m * (var * len(x) / (len(x) - 1) - self.var)
+        else:
+            mu, var = self.mean, self.var
+        self.s = 1 / np.sqrt(var + self.eps)
+        self.xh = (x - mu) * self.s                              # 평균 0 · 크기 1
+        return self.gamma.v * self.xh + self.beta.v              # 배율 γ · 이동 β
+
+    def backward(self, g):
+        self.gamma.g, self.beta.g = (g * self.xh).sum(0), g.sum(0)
+        d = g * self.gamma.v
+        return self.s * (d - d.mean(0) - self.xh * (d * self.xh).mean(0))
+
+    def params(self):
+        return [self.gamma, self.beta]
+
+
+class BatchNorm2d(BatchNorm):                                    # 13편: 합성곱 지도용 — 채널마다 (사진 수 × 세로 × 가로) 칸 전체로 평균 · 분산
+    def forward(self, x, train):
+        n, c, h, w = x.shape
+        y = super().forward(x.transpose(0, 2, 3, 1).reshape(-1, c), train)
+        return y.reshape(n, h, w, c).transpose(0, 3, 1, 2)
+
+    def backward(self, g):
+        n, c, h, w = g.shape
+        d = super().backward(g.transpose(0, 2, 3, 1).reshape(-1, c))
+        return d.reshape(n, h, w, c).transpose(0, 3, 1, 2)
+
+
+class Residual:                                                  # 13편 지름길: 출력 = 입력 + F(입력)  (He et al. 2016)
+    def __init__(self, *layers):
+        self.layers = layers
+
+    def forward(self, x, train):
+        y = x
+        for l in self.layers:
+            y = l.forward(y, train)
+        return x + y                                             # 안쪽이 0을 내면 그대로 통과 (항등)
+
+    def backward(self, g):
+        d = g
+        for l in reversed(self.layers):
+            d = l.backward(d)
+        return g + d                                             # 기울기도 지름길로 그대로 한 줄 더
+
+    def params(self):
+        return [p for l in self.layers for p in l.params()]
+
+
+def flat(layers):
+    """Residual 안쪽까지 펼친 층 목록 (state · load용)."""
+    return [q for l in layers for q in ([l] if not isinstance(l, Residual) else flat(l.layers))]
+
+
+class Dropout:                                                   # 8편 드롭아웃
+    def __init__(self, p, rng):
+        self.p, self.rng = p, rng
+
+    def forward(self, x, train):
+        if not train or self.p == 0:
+            self.keep = 1
+            return x
+        self.keep = ((self.rng.random(x.shape) >= self.p) / (1 - self.p)).astype(x.dtype)
+        return x * self.keep
+
+    def backward(self, g):
+        return g * self.keep
+
+    def params(self):
+        return []
+
+
+class Conv2d:                                                    # 11편 합성곱: 작은 필터를 사진 위로 밀며 곱해서 더하기
+    def __init__(self, c_in, c_out, k, rng, pad=0, init="he", dtype=np.float32):
+        n = c_in * k * k                                         # 필터 하나가 보는 칸 수
+        if init == "he":
+            W, b = rng.normal(0, np.sqrt(2 / n), (c_out, c_in, k, k)), np.zeros(c_out)
+        else:                                                    # "torch": 파이토치 기본값과 같은 분포 U(-1/√n, 1/√n)
+            W, b = rng.uniform(-1 / np.sqrt(n), 1 / np.sqrt(n), (c_out, c_in, k, k)), rng.uniform(-1 / np.sqrt(n), 1 / np.sqrt(n), c_out)
+        self.W, self.b = P(W.astype(dtype)), P(b.astype(dtype))
+        self.k, self.pad = k, pad
+
+    def forward(self, x, train):                                 # x: (사진 수, 채널, 세로, 가로)
+        p, k = self.pad, self.k
+        self.shape = x.shape
+        xp = np.pad(x, ((0, 0), (0, 0), (p, p), (p, p)))
+        win = np.lib.stride_tricks.sliding_window_view(xp, (k, k), axis=(2, 3))   # (N, C, 세로, 가로, k, k)
+        N, C, Ho, Wo = win.shape[:4]
+        self.cols = win.transpose(0, 2, 3, 1, 4, 5).reshape(N * Ho * Wo, C * k * k)   # im2col: 필터 자리마다 한 줄
+        out = self.cols @ self.W.v.reshape(len(self.W.v), -1).T + self.b.v        # 3편 행렬곱 한 번
+        return out.reshape(N, Ho, Wo, -1).transpose(0, 3, 1, 2)
+
+    def backward(self, g):
+        N, C, H, W = self.shape
+        p, k, F = self.pad, self.k, len(self.W.v)
+        gf = g.transpose(0, 2, 3, 1).reshape(-1, F)
+        self.W.g, self.b.g = (gf.T @ self.cols).reshape(self.W.v.shape), gf.sum(0)
+        Ho, Wo = g.shape[2:]
+        d = np.ascontiguousarray((gf @ self.W.v.reshape(F, -1)).reshape(N, Ho, Wo, C, k, k).transpose(4, 5, 0, 3, 1, 2))
+        dx = np.zeros((N, C, H + 2 * p, W + 2 * p), g.dtype)
+        for i in range(k):                                       # col2im: 필터 칸마다 제자리에 되돌려 더하기
+            for j in range(k):
+                dx[:, :, i:i + Ho, j:j + Wo] += d[i, j]
+        return dx[:, :, p:p + H, p:p + W]
+
+    def params(self):
+        return [self.W, self.b]
+
+
+class MaxPool2d:                                                 # 11편 풀링: 2×2 중 제일 큰 값만
+    def forward(self, x, train):
+        self.shape = x.shape
+        H, W = x.shape[2] // 2 * 2, x.shape[3] // 2 * 2          # 12편: 칸 수가 홀수면 마지막 줄은 버림 (파이토치와 같음)
+        q = [x[:, :, i:H:2, j:W:2] for i in (0, 1) for j in (0, 1)]   # 2×2 칸의 왼위 · 오위 · 왼아래 · 오아래
+        out = np.maximum(np.maximum(q[0], q[1]), np.maximum(q[2], q[3]))
+        self.m, left = [], np.ones(out.shape, bool)
+        for a in q:                                              # 제일 큰 칸 (같으면 앞 칸)
+            hit = left & (a == out)
+            self.m.append(hit)
+            left &= ~hit
+        return out
+
+    def backward(self, g):
+        d = np.zeros(self.shape, g.dtype)
+        H, W = self.shape[2] // 2 * 2, self.shape[3] // 2 * 2
+        for (i, j), m in zip(((0, 0), (0, 1), (1, 0), (1, 1)), self.m):
+            d[:, :, i:H:2, j:W:2] = g * m                        # 기울기는 제일 컸던 칸으로만 (버린 줄은 0)
+        return d
+
+    def params(self):
+        return []
+
+
+class GlobalAvgPool:                                             # 12편 전역 평균 풀링: 지도마다 칸 전체의 평균 하나 (자리는 버림)
+    def forward(self, x, train):
+        self.shape = x.shape
+        return x.mean((2, 3))
+
+    def backward(self, g):
+        N, C, H, W = self.shape
+        return np.broadcast_to(g[:, :, None, None] / (H * W), self.shape).copy()   # 모든 칸에 똑같이 나눠 줌
+
+    def params(self):
+        return []
+
+
+class Reshape:                                                   # 한 줄(784) ↔ 사진 모양(1, 28, 28)
+    def __init__(self, shape):
+        self.to = shape
+
+    def forward(self, x, train):
+        self.shape = x.shape
+        return x.reshape(len(x), *self.to)
+
+    def backward(self, g):
+        return g.reshape(self.shape)
+
+    def params(self):
+        return []
+
+
+class Net:
+    def __init__(self, *layers):
+        self.layers, self.training = layers, True
+
+    def __call__(self, x):
+        for l in self.layers:
+            x = l.forward(x, self.training)
+        return x
+
+    def backward(self, g):
+        for l in reversed(self.layers):
+            g = l.backward(g)
+
+    def params(self):
+        return [p for l in self.layers for p in l.params()]
+
+    def train(self):
+        self.training = True
+
+    def eval(self):                                              # 8 · 9편: 시험 땐 꼭
+        self.training = False
+
+    def state(self):
+        return [a.copy() for l in flat(self.layers) for a in [p.v for p in l.params()] + ([l.mean, l.var] if isinstance(l, BatchNorm) else [])]
+
+    def load(self, s):
+        it = iter(s)
+        for l in flat(self.layers):
+            for a in [p.v for p in l.params()] + ([l.mean, l.var] if isinstance(l, BatchNorm) else []):
+                a[...] = next(it)
+
+
+def cross_entropy(z, y):                                         # 4편 벌점 · 5편 첫 기울기
+    z = z - z.max(1, keepdims=True)
+    lse = np.log(np.exp(z).sum(1))
+    loss = (lse - z[np.arange(len(y)), y]).mean()
+    g = np.exp(z - lse[:, None])
+    g[np.arange(len(y)), y] -= 1
+    return loss, g / len(y)
+
+
+class SGD:                                                       # 4편 경사 하강 · 7편 모멘텀
+    def __init__(self, params, lr, momentum=0.0, weight_decay=0.0):
+        self.ps, self.lr, self.mom, self.wd = params, lr, momentum, weight_decay
+        self.v = [np.zeros_like(p.v) for p in params]
+
+    def step(self):
+        for p, v in zip(self.ps, self.v):
+            g = p.g + self.wd * p.v                              # 8편 L2
+            v *= self.mom
+            v += g
+            p.v -= self.lr * v
+
+
+class Adam:                                                      # 7편 Adam
+    def __init__(self, params, lr=1e-3, betas=(0.9, 0.999), eps=1e-8, weight_decay=0.0):
+        self.ps, self.lr, (self.b1, self.b2), self.eps, self.wd = params, lr, betas, eps, weight_decay
+        self.m = [np.zeros_like(p.v) for p in params]
+        self.s = [np.zeros_like(p.v) for p in params]
+        self.t = 0
+
+    def step(self):
+        self.t += 1
+        for p, m, s in zip(self.ps, self.m, self.s):
+            g = p.g + self.wd * p.v
+            m += (1 - self.b1) * (g - m)                         # 기울기 평균 (모멘텀)
+            s += (1 - self.b2) * (g * g - s)                     # 기울기 제곱 평균 (RMSprop)
+            mh, sh = m / (1 - self.b1 ** self.t), s / (1 - self.b2 ** self.t)
+            p.v -= self.lr * mh / (np.sqrt(sh) + self.eps)
+
+
+def shift(x, rng, k=2):                                          # 8편 사진 ±2칸 밀기
+    n, c = len(x), x.shape[1] // 784
+    img = np.pad(x.reshape(n, c, 28, 28), ((0, 0), (0, 0), (k, k), (k, k)))
+    dy, dx = rng.integers(0, 2 * k + 1, (2, n))
+    r = np.arange(28)
+    out = img[np.arange(n)[:, None, None, None], np.arange(c)[None, :, None, None],
+              (dy[:, None] + r)[:, None, :, None], (dx[:, None] + r)[:, None, None, :]]
+    return out.reshape(n, -1)
+
+
+def accuracy(net, x, y, batch=1000):
+    net.eval()
+    return float(np.mean(np.concatenate([net(x[i:i + batch]).argmax(1) for i in range(0, len(x), batch)]) == y))
+
+
+def fit(net, opt, xtr, ytr, xval, yval, rng, epochs=30, batch=128, aug=None, patience=None, log=None):
+    """섞어서 batch장씩 학습 → 에폭마다 검증 정확도 → 제일 좋았던 때로 되돌림 (8편 조기 종료)."""
+    best, bad, keep, hist = -1.0, 0, None, []
+    for ep in range(1, epochs + 1):
+        net.train()
+        order = rng.permutation(len(xtr))
+        for i in range(0, len(xtr), batch):
+            idx = order[i:i + batch]
+            xb = aug(xtr[idx], rng) if aug else xtr[idx]
+            loss, g = cross_entropy(net(xb), ytr[idx])
+            net.backward(g)
+            opt.step()
+        a = accuracy(net, xval, yval)
+        hist.append(a)
+        if log:
+            log(ep, round(float(loss), 4), a)
+        if a > best:
+            best, bad, keep = a, 0, net.state()
+        else:
+            bad += 1
+            if patience and bad >= patience:
+                break
+    net.load(keep)
+    return hist
+
+
+def macs(net, shape):                                            # 14편 계산량: 사진 한 장이 지나갈 때 곱하고 더하기 몇 번
+    """shape = 사진 한 장의 모양 (예: (784,)). 합성곱과 선형 층의 곱하기-더하기만 셈 (BN · ReLU · 풀링은 뺌)."""
+    net.eval()
+    net(np.zeros((1, *shape), np.float32))
+    n = 0
+    for l in flat(net.layers):
+        if isinstance(l, Conv2d):
+            n += l.cols.size * len(l.W.v)                        # 필터 자리 수 × 필터 하나 칸 수 × 필터 수
+        elif isinstance(l, Linear):
+            n += l.W.v.size
+    return int(n)
+
+
+def area_matrix(n_in, n_out):
+    """크기 바꾸기 표: 새 칸 하나 = 원래 칸들을 겹치는 넓이만큼 평균."""
+    A = np.zeros((n_out, n_in))
+    for i in range(n_out):
+        s, e = i * n_in / n_out, (i + 1) * n_in / n_out
+        for j in range(int(np.floor(s)), int(np.ceil(e))):
+            A[i, j] = max(0.0, min(e, j + 1) - max(s, j))
+    return A / A.sum(1, keepdims=True)
+
+
+def resize(x, size, src=28, c=1):                                # 14편 사진 크기: (사진 수, c × src × src) → (사진 수, c × size × size)
+    if size == src:
+        return x
+    A = area_matrix(src, size).astype(np.float32)
+    img = x.reshape(len(x), c, src, src)
+    return (A @ img @ A.T).reshape(len(x), -1).astype(np.float32)   # 세로로 한 번, 가로로 한 번 평균
