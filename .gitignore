@@ -6,3 +6,5 @@ __pycache__/
 **/results_dev.json
 **/results_g1_backup.json
 /ep*/run.log
+**/results_train_only.json
+/ep*/post_train.log
