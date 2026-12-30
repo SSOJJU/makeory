@@ -8,3 +8,4 @@ __pycache__/
 /ep*/run.log
 **/results_train_only.json
 /ep*/post_train.log
+**/results_fake.json
