@@ -10,3 +10,4 @@ __pycache__/
 /ep*/post_train.log
 **/results_fake.json
 /ep*/run_step.log
+/ep*/clue.log
